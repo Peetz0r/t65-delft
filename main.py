@@ -138,6 +138,8 @@ ring_off_at = 0     # end of the last ring burst
 in_call = ph.hook == 1  # hoorn opgenomen: show the call animation
 call_active = in_call   # answered or dialed, so no hoorn naast de haak warning
 offhook_at = time.ticks_ms()
+remote_gone = False     # the other side hung up: same red pulse as hoorn naast de haak
+remote_gone_at = 0
 rainbow = False
 rainbow_at = 0
 t = 0
@@ -146,16 +148,21 @@ while True:
   now = time.ticks_ms()
   for name, arg in ph.poll():
     print(now, name, arg)
-    if name == 'dial_start' or name == 'pulse':
-      dial_lit = 0 if name == 'dial_start' else min(arg, len(dial_ring))
+    if name == 'pulse':
+      dial_lit = min(arg, len(dial_ring))
       dial_hold = False
       call_active = True
+      remote_gone = False
       rainbow = False
+    elif name == 'remote_hangup':
+      remote_gone = True
+      remote_gone_at = now
     elif name == 'digit':
       dial_hold = True
       dial_until = time.ticks_add(now, dial_hold_ms)
     elif name == 'onhook':
       in_call = False
+      remote_gone = False
       dial_lit = -1
       dial_hold = False
       rainbow = True
@@ -176,6 +183,7 @@ while True:
       ring_on = False
       ringing = False
       in_call = True
+      remote_gone = False
       offhook_at = now
       call_active = arg
       if arg:
@@ -204,9 +212,10 @@ while True:
   elif ringing:
     f = 1 - (1 - ring_gap_level) * time.ticks_diff(now, ring_off_at) / ring_gap_fade_ms
     neo.fill(scale(ring_color, max(ring_gap_level, f)))
-  elif in_call and not call_active and time.ticks_diff(now, offhook_at) >= offhook_warn_ms:
+  elif in_call and (remote_gone or (not call_active and time.ticks_diff(now, offhook_at) >= offhook_warn_ms)):
     # slow pulse between 10% and 100%
-    phase = (time.ticks_diff(now, offhook_at) % warn_period_ms) / warn_period_ms
+    since = remote_gone_at if remote_gone else offhook_at
+    phase = (time.ticks_diff(now, since) % warn_period_ms) / warn_period_ms
     neo.fill(scale(warn_color, 0.55 - 0.45 * math.cos(2 * math.pi * phase)))
   elif in_call:
     dim = min(ds, dim+1)

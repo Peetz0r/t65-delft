@@ -11,11 +11,15 @@
 #     S2 bounces ~0.3 ms on each falling edge. S1 glitches high for
 #     2-3.4 ms twice per cycle.
 #   - opnemen / opleggen: one clean S1 edge. Opnemen also gives one S2
-#     pulse of ~4.7 ms, starting at the same moment.
+#     pulse of ~4.7 ms, starting at the same moment. Opnemen during a ring
+#     burst gives a few more S2 pulses of ~10.8 ms, up to ~100 ms later.
 #   - kiezen: NOT visible on S1 (the converter keeps the voltage below the
 #     threshold). Every kiespuls gives one S2 pulse of 4.3-5.1 ms, ~107 ms
-#     apart. Winding up the kiesschijf gives one S2 pulse of 1.0-2.1 ms,
+#     apart. Winding up the kiesschijf gives one S2 pulse of 1.0-2.6 ms,
 #     0.35-0.55 s before the first kiespuls.
+#   - the other side hanging up: one S2 pulse of 2.7-3.15 ms (SPA112).
+#     That overlaps with winding up, so the difference is made by what
+#     follows: a kiespuls within a second, or nothing.
 #   - unexplained S2 spikes of ~0.5 ms now and then (ATA or converter).
 #
 # Events returned by Phone.poll(), as (name, arg) tuples:
@@ -25,7 +29,8 @@
 #   ('ring_on', None)      start of each ring burst
 #   ('ring_off', None)     end of each ring burst
 #   ('ring_stop', None)    caller gave up (no ring for RING_STOP_US)
-#   ('dial_start', None)   kiesschijf wound up (best effort, may be missed)
+#   ('remote_hangup', None) the other side hung up (seen with the SPA112),
+#                          reported SHORT_ALONE_US after it happened
 #   ('pulse', n)           n-th kiespuls of the current digit
 #   ('digit', d)           digit complete, 0-9 (10 pulses = 0)
 
@@ -37,8 +42,11 @@ micropython.alloc_emergency_exception_buf(100)
 S1_OFFHOOK_US = 15000       # S1 high this long = opgenomen (ring glitches are < 4 ms)
 S1_ONHOOK_US = 300000       # S1 low this long = opgelegd
 NOISE_US = 800              # S2 pulses shorter than this are ignored
-PULSE_US = 3000             # S2 pulses longer than this are kiespulsen / ring
-BLANK_US = 50000            # ignore S2 pulses starting this soon after opnemen
+PULSE_US = 3800             # opgenomen: longer = kiespuls, shorter = wind-up or remote hangup
+PULSE_MAX_US = 8000         # opgenomen: longer = tail of the ring current, ignored
+SHORT_ALONE_US = 1000000    # short pulse without a kiespuls this soon after = remote hangup
+RING_US = 3000              # op de haak: S2 pulses longer than this are ring pulses
+BLANK_US = 250000           # ignore S2 pulses starting this soon after opnemen
 DIGIT_END_US = 300000       # no kiespuls for this long = digit complete
 RING_PAIR_US = 100000       # two ring pulses within this = ring burst
 RING_BURST_END_US = 150000  # no ring pulse for this long = burst over
@@ -79,7 +87,8 @@ def _irq_s2(pin):
 
 
 class Phone:
-  def __init__(self, s1_pin=5, s2_pin=6):
+  def __init__(self, s1_pin=5, s2_pin=6, debug=False):
+    self.debug = debug              # also emit ('s2', width_us) for every S2 pulse
     self.s1 = machine.Pin(s1_pin, machine.Pin.IN, machine.Pin.PULL_UP)
     self.s2 = machine.Pin(s2_pin, machine.Pin.IN, machine.Pin.PULL_UP)
     now = time.ticks_us()
@@ -94,6 +103,8 @@ class Phone:
 
     self.pulses = 0
     self.last_pulse = now
+    self.short = False              # short S2 pulse seen, waiting to see if a kiespuls follows
+    self.short_at = now
 
     self.ring_cand = False          # a ring pulse was seen < RING_PAIR_US ago
     self.burst = False
@@ -139,15 +150,21 @@ class Phone:
         answered = self.ringing
         self.ringing = self.burst = self.ring_cand = False
         self.pulses = 0
+        self.short = False
         self._emit('offhook', answered)
       elif not self.s1_raw and d >= S1_ONHOOK_US:
         self.hook = 0
         self.pulses = 0      # opgelegd halfway through a digit: drop it
+        self.short = False
         self._emit('onhook')
 
     if self.pulses and time.ticks_diff(t, self.last_pulse) >= DIGIT_END_US:
       self._emit('digit', self.pulses % 10)
       self.pulses = 0
+
+    if self.short and time.ticks_diff(t, self.short_at) >= SHORT_ALONE_US:
+      self.short = False
+      self._emit('remote_hangup')
 
     d = time.ticks_diff(t, self.last_ring)
     if self.ring_cand and d >= RING_PAIR_US:
@@ -168,6 +185,8 @@ class Phone:
       return
     self.s2_low = False
     w = time.ticks_diff(t, self.s2_fall)
+    if self.debug:
+      self._emit('s2', w)
     if w < NOISE_US:
       return
 
@@ -178,15 +197,18 @@ class Phone:
           return
         self.blanking = False
       if w < PULSE_US:
+        # kiesschijf wound up or the other side hung up: decided later
         if not self.pulses:
-          self._emit('dial_start')
-      else:
+          self.short = True
+          self.short_at = t
+      elif w < PULSE_MAX_US:
+        self.short = False
         self.pulses += 1
         self.last_pulse = t
         self._emit('pulse', self.pulses)
     else:
       # op de haak: S2 can only be bellen (or the pulse from opnemen)
-      if w < PULSE_US:
+      if w < RING_US:
         return
       if self.ring_cand and not self.burst:
         self.burst = True
