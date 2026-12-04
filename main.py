@@ -86,6 +86,7 @@ dial_lit = -1       # number of lit leds while dialing, -1 = not dialing
 dial_hold = False   # digit complete, waiting for dial_until
 dial_until = 0
 ring_on = False     # a ring burst is going on
+in_call = ph.hook == 1  # hoorn opgenomen: main animation with red and green swapped
 t = 0
 
 while True:
@@ -97,13 +98,18 @@ while True:
     elif name == 'digit':
       dial_hold = True
       dial_until = time.ticks_add(time.ticks_ms(), dial_hold_ms)
-    elif name == 'onhook' and dial_lit >= 0:
-      dial_lit = -1
-      dim = 0
+    elif name == 'onhook':
+      in_call = False
+      if dial_lit >= 0:
+        dial_lit = -1
+        dim = 0
     elif name == 'ring_on':
       ring_on = True
-    elif name == 'ring_off' or name == 'ring_stop' or name == 'offhook':
+    elif name == 'ring_off' or name == 'ring_stop':
       ring_on = False
+    elif name == 'offhook':
+      ring_on = False
+      in_call = True
 
   if dial_hold and time.ticks_diff(time.ticks_ms(), dial_until) >= 0:
     dial_hold = False
@@ -139,6 +145,10 @@ while True:
         elif t2 < rs*6:
           t3 = t2 - rs*5
           neo[leds[pairn][ledn]] = (d(rs-t3), d(255-rs   ), d(255      ))
+    if in_call:
+      for i in range(len(neo)):
+        r, g, b = neo[i]
+        neo[i] = (g, r, b)
     t = (t + 1) % (rs*6)
 
   neo.write()
