@@ -33,6 +33,9 @@
 #                          reported SHORT_ALONE_US after it happened
 #   ('pulse', n)           n-th kiespuls of the current digit
 #   ('digit', d)           digit complete, 0-9 (10 pulses = 0)
+#   ('number', s)          all digits dialed since opnemen or since the last
+#                          'number', once no digit followed for NUMBER_END_US
+#                          (or at opleggen)
 
 import array, machine, micropython, time
 
@@ -48,6 +51,7 @@ SHORT_ALONE_US = 1000000    # short pulse without a kiespuls this soon after = r
 RING_US = 3000              # op de haak: S2 pulses longer than this are ring pulses
 BLANK_US = 250000           # ignore S2 pulses starting this soon after opnemen
 DIGIT_END_US = 300000       # no kiespuls for this long = digit complete
+NUMBER_END_US = 4000000     # no new digit for this long = number complete
 RING_PAIR_US = 100000       # two ring pulses within this = ring burst
 RING_BURST_END_US = 150000  # no ring pulse for this long = burst over
 RING_STOP_US = 6000000      # no ring pulse for this long = call gone
@@ -103,6 +107,8 @@ class Phone:
 
     self.pulses = 0
     self.last_pulse = now
+    self.number = ''                # digits dialed so far
+    self.last_digit = now
     self.short = False              # short S2 pulse seen, waiting to see if a kiespuls follows
     self.short_at = now
 
@@ -151,16 +157,27 @@ class Phone:
         self.ringing = self.burst = self.ring_cand = False
         self.pulses = 0
         self.short = False
+        self.number = ''
         self._emit('offhook', answered)
       elif not self.s1_raw and d >= S1_ONHOOK_US:
         self.hook = 0
         self.pulses = 0      # opgelegd halfway through a digit: drop it
         self.short = False
+        if self.number:
+          self._emit('number', self.number)
+          self.number = ''
         self._emit('onhook')
 
     if self.pulses and time.ticks_diff(t, self.last_pulse) >= DIGIT_END_US:
-      self._emit('digit', self.pulses % 10)
+      d = self.pulses % 10
       self.pulses = 0
+      self.number += str(d)
+      self.last_digit = t
+      self._emit('digit', d)
+
+    if self.number and not self.pulses and time.ticks_diff(t, self.last_digit) >= NUMBER_END_US:
+      self._emit('number', self.number)
+      self.number = ''
 
     if self.short and time.ticks_diff(t, self.short_at) >= SHORT_ALONE_US:
       self.short = False
