@@ -1,6 +1,5 @@
 import neopixel, time
 
-
 # mapping from physical space to neopixel order
 leds = [
   [4,5],
@@ -19,6 +18,12 @@ ds = 500
 neo = neopixel.NeoPixel(machine.Pin.board.GP28, len(leds) * len(leds[0]))
 neo2 = neopixel.NeoPixel(machine.Pin.board.GP16, 1)
 
+s1 = machine.Pin(5, machine.Pin.IN, machine.Pin.PULL_UP)
+s2 = machine.Pin(6, machine.Pin.IN, machine.Pin.PULL_UP)
+
+s1.irq(lambda t: print(time.ticks_us()/1e6, "S1 flank"), machine.Pin.IRQ_RISING | machine.Pin.IRQ_FALLING)
+s2.irq(lambda t: print(time.ticks_us()/1e6, "S2 flank"), machine.Pin.IRQ_RISING | machine.Pin.IRQ_FALLING)
+
 # startup animation 1: green/red back to front
 for pair in reversed(leds):
   for v in [255, 0, 255, 0, 128]:
@@ -31,12 +36,12 @@ for pair in reversed(leds):
 time.sleep_ms(200)
 
 # startup animation 2: quick circles
-for n in range(16):
+for n in range(3):
   for pair in leds:
     for pair2 in leds:
       for led in pair2:
         neo[led] = (0, 0, 0)
-    neo[pair[0]] = (255, 255, 255)
+    neo[pair[0]] = (127, 255, 255)
     neo.write()
     time.sleep_ms(20)
     
@@ -44,7 +49,7 @@ for n in range(16):
     for pair2 in leds:
       for led in pair2:
         neo[led] = (0, 0, 0)
-    neo[pair[1]] = (255, 255, 255)
+    neo[pair[1]] = (255, 255, 127)
     neo.write()
     time.sleep_ms(20)
 
@@ -53,8 +58,6 @@ for pair in leds:
   for led in pair:
     neo[led] = (0, 0, 0)
 neo.write()
-    
-time.sleep_ms(500)
 
 dim = 0
 
@@ -66,6 +69,7 @@ def d(v):
 # but no primary colors, no red, yellow, orange
 while True:
   for t in range(rs*6):
+
     dim = min(ds, dim+1)
     for pairn in range(len(leds)):
       for ledn in range(len(leds[0])):
@@ -89,6 +93,8 @@ while True:
         elif t2 < rs*6:
           t3 = t2 - rs*5
           neo[leds[pairn][ledn]] = (d(rs-t3), d(255-rs   ), d(255      ))
-    
+
+    print(s1.value(), s2.value())
+
     neo.write()
     time.sleep_ms(10)
